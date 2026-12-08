@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VT Kart – Grau-Prototyp</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1d2126;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#c{display:block;width:100vw;height:100vh}
+#hud{position:fixed;inset:0;pointer-events:none}
+.vp{position:absolute;box-sizing:border-box;padding:14px 18px;outline:2px solid rgba(0,0,0,.4);outline-offset:-1px}
+.vp .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.vp .name{font-weight:800;font-size:20px;display:flex;align-items:center;gap:8px;text-shadow:0 2px 6px #000a}
+.vp .dot{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 2px #fff}
+.vp .pos{font-size:60px;font-weight:900;line-height:.9;text-shadow:0 3px 12px #000a}
+.vp .pos small{font-size:24px}
+.vp .lap{font-size:20px;font-weight:800;text-align:right;text-shadow:0 2px 6px #000a}
+.vp .msg{position:absolute;left:0;right:0;bottom:20px;text-align:center;font-size:24px;font-weight:900;text-shadow:0 2px 10px #000}
+#big{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:22vmin;font-weight:900;text-shadow:0 6px 30px #000b;pointer-events:none}
+.overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(18,21,26,.55);backdrop-filter:blur(3px)}
+.card{background:#f3f4f6;color:#15181c;border-radius:20px;padding:30px 34px;box-shadow:0 24px 70px #0008;max-width:92vw}
+.lobby{display:grid;grid-template-columns:auto minmax(280px,360px);gap:34px;align-items:start}
+h1{margin:0 0 4px;font-size:40px;line-height:1.05}
+.sub{margin:0 0 18px;color:#555c66}
+#qr{width:280px;height:280px;image-rendering:pixelated;background:#fff;border-radius:12px;display:block}
+#url{font-size:13px;color:#555c66;word-break:break-all;max-width:280px;margin-top:8px}
+#plist{list-style:none;margin:0 0 18px;padding:0;display:grid;gap:8px}
+#plist li{display:grid;grid-template-columns:16px 1fr 90px;gap:10px;align-items:center;background:#fff;border-radius:10px;padding:10px 12px}
+#plist .dot{width:16px;height:16px;border-radius:50%}
+#plist .nm{font-weight:700}
+#plist .nm small{font-weight:400;color:#777}
+.bar{height:10px;background:#e1e4e8;border-radius:5px;position:relative;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;left:50%;width:4px;margin-left:-2px;background:#15181c;border-radius:2px}
+.empty{color:#777;font-style:italic}
+.keys{font-size:14px;color:#555c66;line-height:1.6}
+kbd{background:#e1e4e8;border-radius:4px;padding:1px 6px;font:inherit;font-weight:700;color:#15181c}
+#status{font-size:13px;margin-top:10px;color:#555c66}
+.warn{background:#fff3cd;color:#6b5000;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:14px}
+#results table{border-collapse:collapse;font-size:22px;min-width:420px}
+#results td{padding:8px 14px;border-bottom:1px solid #dde0e4}
+#results td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="big"></div>
+
+<div id="lobby" class="overlay">
+  <div class="card lobby">
+    <div>
+      <img id="qr" alt="QR-Code zum Verbinden">
+      <div id="url">Verbinde mit Server …</div>
+    </div>
+    <div>
+      <h1>VT Kart</h1>
+      <p class="sub">Grau-Prototyp · QR-Code scannen, Handy quer halten, lenken.</p>
+      <div id="filewarn" class="warn" hidden>Die Seite läuft als lokale Datei. Für Handys muss der Ordner per HTTPS gehostet sein (siehe README). Tastatur-Test geht trotzdem.</div>
+      <ul id="plist"></ul>
+      <div class="keys">
+        <b>Start:</b> <kbd>Leertaste</kbd> oder Item-Button am Handy<br>
+        <b>Tastatur-Spieler:</b> <kbd>1</kbd> Pfeile + <kbd>Shift rechts</kbd> · <kbd>2</kbd> WASD + <kbd>Q</kbd><br>
+        <b>Vollbild:</b> <kbd>F</kbd>
+      </div>
+      <div id="status"></div>
+    </div>
+  </div>
+</div>
+
+<div id="results" class="overlay" hidden>
+  <div class="card">
+    <h1>Ergebnis</h1>
+    <p class="sub">Weiter mit <kbd>Leertaste</kbd> oder Item-Button</p>
+    <table id="rtable"></table>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ================== Einstellungen ==================
+const LAPS = 3, MAX_PLAYERS = 4;
+const COLORS = ['#e8432e', '#2e7de8', '#f2b705', '#2bb673'];
+const TRACK_W = 15, HALF = TRACK_W / 2;
+const P = { acc: 20, max: 30, brake: 45, rev: 9, drag: 7, turn: 2.0, grip: 6, boostMax: 1.45 };
+
+// ================== Renderer & Szene ==================
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xaab3bc);
+scene.fog = new THREE.Fog(0xaab3bc, 140, 460);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x585d64, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 1.9);
+sun.position.set(90, 170, -10);
+sun.target.position.set(5, 0, -65);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -190, right: 190, top: 190, bottom: -190, near: 10, far: 520 });
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias = -0.0006;
+scene.add(sun, sun.target);
+
+// ================== Strecke ==================
+// Kontrollpunkte [x, Höhe, z] – später durch die echte Lager-/Bühnenstrecke ersetzt
+const CTRL = [[0,0,0],[70,0,0],[120,2,-20],[140,4,-70],[120,6,-120],[70,6,-135],[30,3,-110],[10,0,-80],
+              [-30,0,-70],[-70,0,-95],[-110,0,-80],[-125,0,-35],[-100,0,0],[-50,0,8]];
+const curve = new THREE.CatmullRomCurve3(CTRL.map(p => new THREE.Vector3(p[0], p[1], p[2])), true, 'centripetal');
+const N = 900;
+const S = curve.getSpacedPoints(N); S.pop();
+const UP = new THREE.Vector3(0, 1, 0);
+const T = [], R = [];
+for (let i = 0; i < N; i++) {
+  const t = S[(i + 1) % N].clone().sub(S[(i - 1 + N) % N]).normalize();
+  T.push(t);
+  R.push(new THREE.Vector3().crossVectors(t, UP).normalize());
+}
+const segLen = curve.getLength() / N;
+const headingAt = i => Math.atan2(T[i].x, T[i].z);
+
+function strip(fa, fb, mat, shadow = true) {
+  const pos = [], idx = [];
+  for (let i = 0; i <= N; i++) {
+    const k = i % N, a = fa(k), b = fb(k);
+    pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    if (i < N) { const j = i * 2; idx.push(j, j + 1, j + 2, j + 1, j + 3, j + 2); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat);
+  m.receiveShadow = shadow;
+  scene.add(m);
+  return m;
+}
+const side = (k, off, y = 0) => S[k].clone().addScaledVector(R[k], off).add(new THREE.Vector3(0, y, 0));
+const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, side: THREE.DoubleSide, ...o });
+
+const DECK = HALF + 2.2;
+strip(k => side(k, -DECK, 0.0), k => side(k, DECK, 0.0), mat(0x6c727a));             // Unterbau
+strip(k => side(k, -HALF, 0.03), k => side(k, HALF, 0.03), mat(0x4a4f56, { roughness: 0.95 })); // Fahrbahn
+for (const s of [-1, 1]) {
+  strip(k => side(k, s * (HALF - 0.9), 0.05), k => side(k, s * (HALF - 0.55), 0.05), mat(0xf2f2f2));
+  strip(k => side(k, s * DECK, 0), k => { const p = side(k, s * DECK, 0); p.y = -0.6; return p; }, mat(0x5b6168));
+}
+
+// Curbs + Banden als Instanzen
+const STEP = 3, CNT = Math.floor(N / STEP);
+const curbGeo = new THREE.BoxGeometry(1.3, 0.12, segLen * STEP + 0.02);
+const wallGeo = new THREE.BoxGeometry(0.6, 1.0, segLen * STEP + 0.05);
+const curbs = new THREE.InstancedMesh(curbGeo, new THREE.MeshStandardMaterial({ roughness: 0.7 }), CNT * 2);
+const walls = new THREE.InstancedMesh(wallGeo, new THREE.MeshStandardMaterial({ color: 0x8b9199, roughness: 0.6 }), CNT * 2);
+walls.castShadow = true; walls.receiveShadow = true; curbs.receiveShadow = true;
+const dummy = new THREE.Object3D(), cA = new THREE.Color(0xe9e9e9), cB = new THREE.Color(0x9097a0), cX = new THREE.Color(0xe8432e);
+let ci = 0;
+for (let n = 0; n < CNT; n++) {
+  const k = n * STEP + 1;
+  for (const s of [-1, 1]) {
+    dummy.position.copy(side(k, s * (HALF + 0.2), 0.06)); dummy.rotation.set(0, headingAt(k), 0); dummy.updateMatrix();
+    curbs.setMatrixAt(ci, dummy.matrix); curbs.setColorAt(ci, n % 2 ? cA : (n % 10 < 2 ? cX : cB));
+    dummy.position.copy(side(k, s * (HALF + 1.7), 0.5)); dummy.updateMatrix();
+    walls.setMatrixAt(ci, dummy.matrix); ci++;
+  }
+}
+scene.add(curbs, walls);
+
+// Boden mit Hallenraster
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), new THREE.MeshStandardMaterial({ color: 0x8e959c, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true; scene.add(ground);
+const grid = new THREE.GridHelper(1400, 140, 0x7b8289, 0x7b8289); grid.position.y = -0.01; scene.add(grid);
+
+// Start/Ziel: Schachbrett + Portal
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+const checker = canvasTex(512, 64, (g, w, h) => { const q = 32; for (let x = 0; x < w / q; x++) for (let y = 0; y < h / q; y++) { g.fillStyle = (x + y) % 2 ? '#111' : '#fff'; g.fillRect(x * q, y * q, q, q); } });
+const sl = new THREE.Mesh(new THREE.PlaneGeometry(TRACK_W, TRACK_W / 8).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: checker, roughness: 0.8 }));
+sl.position.copy(S[0]).add(new THREE.Vector3(0, 0.07, 0)); sl.rotation.y = headingAt(0); sl.receiveShadow = true; scene.add(sl);
+const gantry = new THREE.Group();
+const truss = mat(0x30343a, { metalness: 0.6, roughness: 0.4 });
+for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.6, 7, 0.6), truss); p.position.set(s * (HALF + 1.7), 3.5, 0); p.castShadow = true; gantry.add(p); }
+const banner = new THREE.Mesh(new THREE.BoxGeometry(TRACK_W + 4, 1.8, 0.4), [truss, truss, truss, truss,
+  new THREE.MeshStandardMaterial({ map: canvasTex(1024, 128, (g, w, h) => { g.fillStyle = '#16191d'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.font = '900 78px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('VT KART · START / ZIEL', w / 2, h / 2 + 4); }) }), truss]);
+banner.position.y = 7.2; banner.castShadow = true; gantry.add(banner);
+gantry.position.copy(S[0]); gantry.rotation.y = headingAt(0) + Math.PI; scene.add(gantry);
+
+// Deko: graue Kisten (Platzhalter für Cases, Regale, Traversen)
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.7 }), 220);
+let bi = 0;
+for (let tries = 0; tries < 3000 && bi < 220; tries++) {
+  const x = -190 + rnd() * 380, z = -200 + rnd() * 270;
+  let ok = true;
+  for (let k = 0; k < N; k += 4) { const dx = x - S[k].x, dz = z - S[k].z; if (dx * dx + dz * dz < (DECK + 7) ** 2) { ok = false; break; } }
+  if (!ok) continue;
+  const tall = rnd() < 0.2, w = 2 + rnd() * 3, h = tall ? 6 + rnd() * 6 : 1 + rnd() * 2, d = tall ? 8 + rnd() * 10 : 1.5 + rnd() * 2;
+  dummy.position.set(x, h / 2, z); dummy.rotation.set(0, rnd() * Math.PI, 0); dummy.scale.set(w, h, d); dummy.updateMatrix();
+  boxes.setMatrixAt(bi, dummy.matrix); const v = 0.35 + rnd() * 0.3; boxes.setColorAt(bi, new THREE.Color(v, v, v * 1.04)); bi++;
+}
+boxes.count = bi; boxes.castShadow = true; boxes.receiveShadow = true; scene.add(boxes);
+dummy.scale.set(1, 1, 1);
+
+function nearest(x, z, hint, range) {
+  let best = hint, bd = Infinity;
+  const from = range ? hint - range : 0, to = range ? hint + range : N - 1;
+  for (let j = from; j <= to; j++) { const k = (j + N) % N, dx = x - S[k].x, dz = z - S[k].z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = k; } }
+  return best;
+}
+
+// ================== Kart-Modell ==================
+function nameSprite(text, color) {
+  const tex = canvasTex(256, 64, (g, w, h) => { g.fillStyle = color; g.beginPath(); g.roundRect(4, 8, w - 8, h - 16, 20); g.fill(); g.fillStyle = '#fff'; g.font = '800 32px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 1); });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  s.scale.set(3.2, 0.8, 1); s.position.y = 3.6; s.renderOrder = 10; return s;
+}
+function makeKart(color, name) {
+  const g = new THREE.Group(); g.rotation.order = 'YXZ';
+  const body = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.15 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.8 });
+  const tire = new THREE.MeshStandardMaterial({ color: 0x18191c, roughness: 0.9 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xd9dbe0, roughness: 0.6 });
+  const add = (geo, m, x, y, z, parent = g) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; parent.add(o); return o; };
+  add(new THREE.BoxGeometry(1.9, 0.45, 3.0), body, 0, 0.55, 0);
+  add(new THREE.BoxGeometry(1.5, 0.35, 0.6), dark, 0, 0.55, 1.65);
+  add(new THREE.BoxGeometry(1.2, 0.55, 0.9), dark, 0, 0.95, -0.6);
+  add(new THREE.BoxGeometry(2.2, 0.12, 0.5), body, 0, 1.15, -1.5);
+  add(new THREE.BoxGeometry(0.15, 0.4, 0.15), dark, 0.7, 0.9, -1.5); add(new THREE.BoxGeometry(0.15, 0.4, 0.15), dark, -0.7, 0.9, -1.5);
+  const driver = new THREE.Group(); g.add(driver);
+  add(new THREE.CapsuleGeometry(0.4, 0.5, 4, 12), body, 0, 1.5, -0.45, driver);
+  add(new THREE.SphereGeometry(0.45, 24, 16), skin, 0, 2.3, -0.4, driver);        // Kopf → später Mitarbeiter-Gesicht
+  add(new THREE.TorusGeometry(0.32, 0.06, 8, 20), dark, 0, 1.45, 0.45, driver).rotation.x = -0.6;
+  const wGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.38, 18).rotateZ(Math.PI / 2);
+  const wheels = [], front = [];
+  for (const [x, z, f] of [[1.05, 1.05, 1], [-1.05, 1.05, 1], [1.05, -1.05, 0], [-1.05, -1.05, 0]]) {
+    const piv = new THREE.Group(); piv.position.set(x, 0.42, z); g.add(piv);
+    wheels.push(add(wGeo, tire, 0, 0, 0, piv)); if (f) front.push(piv);
+  }
+  g.add(nameSprite(name, color));
+  scene.add(g);
+  return { g, wheels, front, driver };
+}
+
+// ================== Spieler & Spielzustand ==================
+const players = new Map();        // cid -> Spieler
+let phase = 'lobby', phaseT = 0, raceT = 0, racers = [], finishOrder = [], firstFinishT = 0, lastStateSend = 0;
+
+function freeSlot() { const used = new Set([...players.values()].map(p => p.slot)); for (let i = 0; i < MAX_PLAYERS; i++) if (!used.has(i)) return i; return -1; }
+function addPlayer(cid, name, conn, kb) {
+  const slot = freeSlot(); if (slot < 0) return null;
+  const p = { cid, name: (name || 'Spieler').slice(0, 12), slot, color: COLORS[slot], conn, kb, online: true, input: { s: 0, g: 0, b: 0, i: 0 }, lastI: 0, buzzT: 0, cam: null, racer: null };
+  players.set(cid, p); refreshLobby(); return p;
+}
+function removePlayer(p) { players.delete(p.cid); refreshLobby(); }
+function send(p, msg) { try { if (p.conn && p.conn.open) p.conn.send(msg); } catch (e) {} }
+function buzz(p, ms) { const now = performance.now(); if (now - p.buzzT > 250) { p.buzzT = now; send(p, { t: 'buzz', ms }); } }
+
+function onItemPress(p) {
+  if (phase === 'lobby') startCountdown();
+  else if (phase === 'results') toLobby();
+  else if (phase === 'race' && p.racer) {
+    const k = p.racer;                       // Platzhalter: Test-Turbo statt echter Items
+    if (raceT - k.itemT > 4) { k.itemT = raceT; k.boost = 1.2; buzz(p, 60); }
+  }
+}
+
+function spawn(p, gi) {
+  const row = Math.floor(gi / 2), sd = gi % 2 ? 1 : -1;
+  const k = (N - Math.round((6 + row * 6) / segLen)) % N;
+  const pos = side(k, sd * 3.2);
+  if (!p.model) p.model = makeKart(p.color, p.name);
+  p.model.g.visible = true;
+  p.racer = { p, x: pos.x, z: pos.z, y: pos.y, h: headingAt(k), camH: headingAt(k), s: 0, vx: 0, vz: 0, idx: k, lap: 0, finished: false, time: 0, boost: 0, itemT: -99, steer: 0 };
+  p.cam = new THREE.PerspectiveCamera(68, 1, 0.3, 900);
+}
+
+function startCountdown() {
+  if (phase !== 'lobby' || players.size === 0) return;
+  racers = [...players.values()].sort((a, b) => a.slot - b.slot);
+  for (const p of players.values()) if (p.model) p.model.g.visible = false;
+  racers.forEach((p, i) => spawn(p, i));
+  finishOrder = []; firstFinishT = 0; raceT = 0;
+  phase = 'countdown'; phaseT = 3.6;
+  document.getElementById('lobby').hidden = true;
+}
+function toLobby() {
+  phase = 'lobby'; racers = [];
+  for (const p of [...players.values()]) { p.racer = null; if (p.model) p.model.g.visible = false; if (!p.online) players.delete(p.cid); }
+  document.getElementById('results').hidden = true;
+  document.getElementById('lobby').hidden = false;
+  document.getElementById('big').textContent = '';
+  refreshLobby();
+}
+function showResults() {
+  phase = 'results';
+  const order = [...finishOrder, ...racers.filter(p => !p.racer.finished).sort((a, b) => prog(b.racer) - prog(a.racer))];
+  document.getElementById('rtable').innerHTML = order.map((p, i) =>
+    `<tr><td><b>${i + 1}.</b></td><td><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${p.color};margin-right:8px"></span>${esc(p.name)}</td><td>${p.racer.finished ? fmt(p.racer.time) : '–'}</td></tr>`).join('');
+  document.getElementById('results').hidden = false;
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
+const prog = k => (k.lap - 1) * N + k.idx;
+
+// ================== Fahrphysik (Arcade) ==================
+function updateKart(p, dt) {
+  const k = p.racer, inp = p.input;
+  const active = phase === 'race' && !k.finished;
+  const gas = active ? inp.g : 0, br = active ? inp.b : 0;
+  const st = phase === 'countdown' ? 0 : (k.finished ? inp.s * 0.5 : inp.s);
+  const maxS = P.max * (k.boost > 0 ? P.boostMax : 1);
+
+  if (gas) k.s += P.acc * dt * (k.s < 0 ? 2.5 : 1) * (1 - 0.35 * Math.max(0, k.s) / P.max);
+  if (br) { if (k.s > 0.5) k.s -= P.brake * dt; else k.s = Math.max(k.s - P.acc * 0.5 * dt, -P.rev); }
+  if (!gas && !br) k.s -= Math.sign(k.s) * Math.min(Math.abs(k.s), P.drag * dt * (k.finished ? 2 : 1));
+  if (k.boost > 0) { k.boost -= dt; k.s = Math.min(k.s + 45 * dt, maxS); }
+  k.s = Math.min(k.s, Math.max(maxS, k.s - 30 * dt));   // nach Turbo sanft abbremsen
+
+  const sp = Math.abs(k.s);
+  const turnF = Math.min(1, sp / 7) * (1 - 0.3 * Math.min(1, sp / P.max));
+  k.steer += (st - k.steer) * Math.min(1, dt * 12);
+  k.h -= k.steer * P.turn * turnF * (k.s < 0 ? -1 : 1) * dt;
+
+  const fx = Math.sin(k.h), fz = Math.cos(k.h), gr = Math.min(1, P.grip * dt);
+  k.vx += (fx * k.s - k.vx) * gr; k.vz += (fz * k.s - k.vz) * gr;
+  k.x += k.vx * dt; k.z += k.vz * dt;
+
+  // Position auf der Strecke, Runden
+  const i = nearest(k.x, k.z, k.idx, 30);
+  if (k.idx > N * 0.85 && i < N * 0.15) {
+    k.lap++;
+    if (k.lap > LAPS && !k.finished && phase === 'race') {
+      k.finished = true; k.time = raceT; finishOrder.push(p); buzz(p, 200);
+      if (!firstFinishT) firstFinishT = raceT;
+    }
+  } else if (k.idx < N * 0.15 && i > N * 0.85) k.lap--;
+  k.idx = i;
+
+  // Banden
+  const c = S[i], rr = R[i], dx = k.x - c.x, dz = k.z - c.z;
+  const lat = dx * rr.x + dz * rr.z, LIM = HALF + 0.5;
+  if (Math.abs(lat) > LIM) {
+    const push = lat - Math.sign(lat) * LIM;
+    k.x -= rr.x * push; k.z -= rr.z * push;
+    const vl = k.vx * rr.x + k.vz * rr.z;
+    if (Math.sign(vl) === Math.sign(lat)) {
+      k.vx -= rr.x * vl * 1.6; k.vz -= rr.z * vl * 1.6;
+      if (Math.abs(vl) > 4) { k.s *= 0.75; buzz(p, Math.min(120, 20 + Math.abs(vl) * 6)); }
+    }
+  }
+  const t = T[i], along = dx * t.x + dz * t.z, slope = t.y / Math.hypot(t.x, t.z);
+  k.y = c.y + along * slope;
+
+  // Optik
+  const m = p.model;
+  m.g.position.set(k.x, k.y, k.z);
+  m.g.rotation.y = k.h;
+  m.g.rotation.x = -Math.atan(slope) * Math.sign(fx * t.x + fz * t.z);
+  m.g.rotation.z += (k.steer * Math.min(1, sp / P.max) * 0.09 - m.g.rotation.z) * Math.min(1, dt * 8);
+  for (const w of m.wheels) w.rotation.x += k.s * dt / 0.42;
+  for (const f of m.front) f.rotation.y = -k.steer * 0.45;
+  m.driver.rotation.z = k.steer * 0.12;
+}
+
+function collideKarts() {
+  for (let a = 0; a < racers.length; a++) for (let b = a + 1; b < racers.length; b++) {
+    const A = racers[a].racer, B = racers[b].racer, dx = B.x - A.x, dz = B.z - A.z, d = Math.hypot(dx, dz);
+    if (d > 0.01 && d < 2.6) {
+      const nx = dx / d, nz = dz / d, o = (2.6 - d) / 2;
+      A.x -= nx * o; A.z -= nz * o; B.x += nx * o; B.z += nz * o;
+      const rel = (B.vx - A.vx) * nx + (B.vz - A.vz) * nz;
+      if (rel < 0) { A.vx += nx * rel; A.vz += nz * rel; B.vx -= nx * rel; B.vz -= nz * rel; buzz(racers[a], 50); buzz(racers[b], 50); }
+    }
+  }
+}
+
+function updateCam(p, dt) {
+  const k = p.racer, cam = p.cam;
+  let dh = k.h - k.camH; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+  k.camH += dh * Math.min(1, dt * 5);
+  const fx = Math.sin(k.camH), fz = Math.cos(k.camH);
+  const target = new THREE.Vector3(k.x - fx * 9.5, k.y + 4.2, k.z - fz * 9.5);
+  cam.position.lerp(target, cam.userData.init ? Math.min(1, dt * 8) : 1); cam.userData.init = true;
+  cam.lookAt(k.x + fx * 4, k.y + 1.6, k.z + fz * 4);
+  cam.fov = 66 + Math.abs(k.s) * 0.35 + (k.boost > 0 ? 6 : 0); cam.updateProjectionMatrix();
+}
+
+// ================== Darstellung (Splitscreen) ==================
+let lastW = 0, lastH = 0;
+const overview = new THREE.PerspectiveCamera(50, 1, 1, 1200);
+function layout(n) {
+  if (n <= 1) return [[0, 0, 1, 1]];
+  if (n === 2) return [[0, 0, .5, 1], [.5, 0, .5, 1]];
+  return [[0, 0, .5, .5], [.5, 0, .5, .5], [0, .5, .5, .5], [.5, .5, .5, .5]];
+}
+const hud = document.getElementById('hud');
+let hudKey = '';
+function buildHud(rects) {
+  const key = phase + racers.map(p => p.cid).join();
+  if (key === hudKey) return; hudKey = key;
+  hud.innerHTML = racers.map((p, i) => { const [x, y, w, h] = rects[i]; return `<div class="vp" style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%">
+    <div class="top"><div><div class="name"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</div><div class="pos" data-pos></div></div><div class="lap" data-lap></div></div><div class="msg" data-msg></div></div>`; }).join('');
+}
+function render(time) {
+  const W = innerWidth, H = innerHeight;
+  if (W !== lastW || H !== lastH) { lastW = W; lastH = H; renderer.setSize(W, H, false); }
+  renderer.setScissorTest(true);
+  const draw = (cam, [x, y, w, h]) => {
+    const px = Math.floor(x * W), pw = Math.ceil(w * W), ph = Math.ceil(h * H), py = H - Math.floor(y * H) - ph;
+    renderer.setViewport(px, py, pw, ph); renderer.setScissor(px, py, pw, ph);
+    cam.aspect = pw / ph; cam.updateProjectionMatrix(); renderer.render(scene, cam);
+  };
+  const a = time * 0.00006;
+  overview.position.set(5 + Math.cos(a) * 200, 110, -65 + Math.sin(a) * 200); overview.lookAt(5, 0, -65);
+  if (!racers.length) { hud.innerHTML = ''; hudKey = ''; draw(overview, [0, 0, 1, 1]); return; }
+  const rects = layout(racers.length);
+  racers.forEach((p, i) => draw(p.cam, rects[i]));
+  if (racers.length === 3) draw(overview, rects[3]);
+  buildHud(rects);
+  const ranking = racers.slice().sort((a, b) => (b.racer.finished - a.racer.finished) || (a.racer.finished ? a.racer.time - b.racer.time : prog(b.racer) - prog(a.racer)));
+  [...hud.children].forEach((el, i) => {
+    const p = racers[i], k = p.racer, pos = ranking.indexOf(p) + 1;
+    p.place = pos;
+    el.querySelector('[data-pos]').innerHTML = `${pos}<small>/${racers.length}</small>`;
+    el.querySelector('[data-lap]').innerHTML = k.finished ? `Ziel!<br>${fmt(k.time)}` : `Runde ${Math.max(1, Math.min(k.lap, LAPS))}/${LAPS}<br>${fmt(raceT)}`;
+    el.querySelector('[data-msg]').textContent = !p.online ? 'Handy getrennt – QR neu scannen' : (k.boost > 0 ? 'TURBO!' : '');
+  });
+}
+
+// ================== Lobby-Anzeige ==================
+const plist = document.getElementById('plist');
+function refreshLobby() {
+  const ps = [...players.values()].sort((a, b) => a.slot - b.slot);
+  plist.innerHTML = ps.length ? ps.map(p => `<li data-cid="${esc(p.cid)}"><span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)} <small>${p.kb ? 'Tastatur' : (p.online ? 'Handy' : 'getrennt')}</small></span><div class="bar"><i></i></div></li>`).join('')
+    : '<li class="empty" style="display:block">Noch niemand verbunden – QR-Code scannen.</li>';
+}
+function updateLobbyBars() {
+  for (const li of plist.querySelectorAll('li[data-cid]')) {
+    const p = players.get(li.dataset.cid); if (!p) continue;
+    const i = li.querySelector('i'); i.style.left = `${50 + p.input.s * 46}%`;
+    i.style.background = p.input.g ? '#2bb673' : (p.input.b ? '#e8432e' : '#15181c');
+  }
+}
+
+// ================== Tastatur ==================
+const keys = new Set();
+const KB = { kb1: { l: 'ArrowLeft', r: 'ArrowRight', g: 'ArrowUp', b: 'ArrowDown', i: 'ShiftRight', name: 'Pfeile' },
+             kb2: { l: 'KeyA', r: 'KeyD', g: 'KeyW', b: 'KeyS', i: 'KeyQ', name: 'WASD' } };
+addEventListener('keydown', e => {
+  if (e.repeat) return; keys.add(e.code);
+  if (e.code === 'Space') { e.preventDefault(); if (phase === 'lobby') startCountdown(); else if (phase === 'results') toLobby(); }
+  if (e.code === 'KeyF') { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); }
+  if (phase === 'lobby' && (e.code === 'Digit1' || e.code === 'Digit2')) {
+    const id = e.code === 'Digit1' ? 'kb1' : 'kb2';
+    players.has(id) ? removePlayer(players.get(id)) : addPlayer(id, KB[id].name, null, true);
+  }
+  for (const id in KB) if (e.code === KB[id].i && players.has(id)) onItemPress(players.get(id));
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+function pollKeyboard(dt) {
+  for (const id in KB) {
+    const p = players.get(id); if (!p) continue; const m = KB[id];
+    const target = (keys.has(m.r) ? 1 : 0) - (keys.has(m.l) ? 1 : 0);
+    p.input.s += (target - p.input.s) * Math.min(1, dt * 7);
+    p.input.g = keys.has(m.g) ? 1 : 0; p.input.b = keys.has(m.b) ? 1 : 0;
+  }
+}
+
+// ================== Netzwerk (PeerJS / WebRTC) ==================
+const statusEl = document.getElementById('status');
+const setStatus = s => statusEl.textContent = s;
+if (location.protocol === 'file:') document.getElementById('filewarn').hidden = false;
+let room = null;
+try { room = localStorage.getItem('vtkart-room'); } catch (e) {}
+const newRoom = () => Array.from({ length: 5 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 31)]).join('');
+
+function controllerURL() { const u = new URL('controller.html', location.href); u.searchParams.set('room', room); return u.href; }
+function showQR() {
+  const url = controllerURL();
+  document.getElementById('url').textContent = url;
+  if (window.qrcode) { const q = qrcode(0, 'M'); q.addData(url); q.make(); document.getElementById('qr').src = q.createDataURL(8, 2); }
+}
+function startPeer() {
+  if (!window.Peer) { setStatus('PeerJS konnte nicht geladen werden – Internetverbindung prüfen.'); return; }
+  if (!room) room = newRoom();
+  const peer = new Peer('vtkart-' + room);
+  peer.on('open', () => { try { localStorage.setItem('vtkart-room', room); } catch (e) {} showQR(); setStatus(`Raum ${room.toUpperCase()} bereit`); });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { peer.destroy(); room = newRoom(); startPeer(); }
+    else if (e.type !== 'peer-unavailable') setStatus('Verbindungsproblem: ' + e.type);
+  });
+  peer.on('disconnected', () => setTimeout(() => { if (!peer.destroyed) peer.reconnect(); }, 1500));
+  peer.on('connection', conn => {
+    let p = null;
+    conn.on('data', d => {
+      if (!d || typeof d !== 'object') return;
+      if (d.t === 'hello') {
+        const cid = String(d.cid || '').slice(0, 16);
+        p = players.get(cid);
+        if (p) { p.conn = conn; p.online = true; refreshLobby(); }
+        else if (phase !== 'lobby') { send({ conn }, { t: 'st', txt: 'Rennen läuft – du bist im nächsten dabei' }); return; }
+        else p = addPlayer(cid, String(d.name || ''), conn, false);
+        if (!p) { send({ conn }, { t: 'full' }); return; }
+        send(p, { t: 'welcome', color: p.color, name: p.name });
+      } else if (d.t === 'in' && p && p.conn === conn) {
+        p.input.s = Math.max(-1, Math.min(1, +d.s || 0)); p.input.g = d.g ? 1 : 0; p.input.b = d.b ? 1 : 0;
+        const i = +d.i || 0; if (i > p.lastI) { p.lastI = i; onItemPress(p); } else if (i < p.lastI) p.lastI = i;
+      }
+    });
+    conn.on('close', () => {
+      if (!p || p.conn !== conn) return;
+      p.online = false; p.input = { s: 0, g: 0, b: 0, i: 0 };
+      if (phase === 'lobby') removePlayer(p); else refreshLobby();
+    });
+  });
+}
+startPeer();
+
+function sendStates() {
+  for (const p of players.values()) {
+    if (p.kb || !p.online) continue;
+    let txt = 'Warte auf Start – Item-Button startet';
+    if (phase === 'countdown') txt = 'Gleich geht’s los …';
+    else if (phase === 'race' && p.racer) txt = p.racer.finished ? `Im Ziel! Platz ${p.place || '-'}` : `Platz ${p.place || '-'} · Runde ${Math.max(1, Math.min(p.racer.lap, LAPS))}/${LAPS}`;
+    else if (phase === 'race') txt = 'Rennen läuft – nächstes Mal bist du dabei';
+    else if (phase === 'results') txt = 'Ergebnis auf dem Screen – Item = weiter';
+    send(p, { t: 'st', txt });
+  }
+}
+
+// ================== Hauptschleife ==================
+const big = document.getElementById('big');
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  pollKeyboard(dt);
+  if (phase === 'countdown') {
+    phaseT -= dt;
+    big.textContent = phaseT > 0.6 ? Math.ceil(phaseT - 0.6) : 'LOS!';
+    if (phaseT <= 0.6 && phase === 'countdown') { phase = 'race'; raceT = 0; }
+  } else if (phase === 'race') {
+    raceT += dt;
+    if (raceT > 1) big.textContent = '';
+    const done = racers.every(p => p.racer.finished) || (firstFinishT && raceT - firstFinishT > 25) || racers.every(p => !p.online && !p.kb);
+    if (done) showResults();
+  }
+  if (racers.length) {
+    for (const p of racers) updateKart(p, dt);
+    collideKarts();
+    for (const p of racers) updateCam(p, dt);
+  }
+  if (phase === 'lobby') updateLobbyBars();
+  if (now - lastStateSend > 300) { lastStateSend = now; sendStates(); }
+  render(now);
+  requestAnimationFrame(frame);
+}
+refreshLobby();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

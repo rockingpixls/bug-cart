@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#15181c">
+<title>VT Kart – Controller</title>
+<style>
+:root{--acc:#e8432e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#15181c;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:none}
+#setup{height:100%;display:flex;flex-direction:column;justify-content:center;gap:16px;padding:24px max(24px,env(safe-area-inset-left));max-width:520px;margin:0 auto}
+h1{margin:0;font-size:38px}
+label{display:grid;gap:6px;font-weight:700}
+input{font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;border:2px solid #3a3f47;background:#22262c;color:#fff;user-select:text;-webkit-user-select:text;touch-action:auto}
+#go{background:var(--acc);padding:16px;border-radius:14px;font-size:19px;font-weight:800}
+.hint{color:#aab0b8;margin:0;line-height:1.45}
+#err{color:#ffb3a8;margin:0;min-height:1.2em}
+#pad{position:fixed;inset:0;display:grid;grid-template-columns:1fr minmax(180px,34%) 1fr;gap:10px;
+  padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+.pedal{border-radius:22px;font-size:26px;font-weight:900;letter-spacing:.02em;display:flex;align-items:flex-end;justify-content:center;padding-bottom:22px;transition:transform .05s,filter .05s}
+#brake{background:#3a3f47}
+#gas{background:var(--acc)}
+.pedal.on{transform:scale(.97);filter:brightness(1.35)}
+#mid{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:8px;min-height:0}
+#status{font-size:14px;text-align:center;color:#d6dae0;min-height:2.6em;line-height:1.3}
+#wheel{width:min(30vh,150px);aspect-ratio:1;transition:none}
+.row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.small{background:#2a2e35;border-radius:10px;padding:9px 11px;font-size:13px;font-weight:700}
+#item{width:100%;flex:1;max-height:110px;border-radius:18px;background:#f2b705;color:#15181c;font-size:22px;font-weight:900}
+#item.on{filter:brightness(1.2);transform:scale(.97)}
+#rotate{position:fixed;inset:0;background:#15181c;display:none;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:22px;font-weight:800;line-height:1.4}
+@media (orientation:portrait){body.playing #rotate{display:flex}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="setup">
+  <h1>VT Kart</h1>
+  <p class="hint" id="roominfo"></p>
+  <label>Dein Name<input id="name" maxlength="12" autocomplete="off" placeholder="z. B. Sascha"></label>
+  <button id="go">Verbinden &amp; Sensor freigeben</button>
+  <p class="hint">Handy quer halten wie ein Lenkrad, Display zu dir. Die automatische Bildschirmdrehung muss an sein.</p>
+  <p id="err"></p>
+</div>
+
+<div id="pad" hidden>
+  <button id="brake" class="pedal">Bremse</button>
+  <div id="mid">
+    <div id="status">Verbinde …</div>
+    <svg id="wheel" viewBox="-50 -50 100 100" aria-hidden="true">
+      <circle r="42" fill="none" stroke="#fff" stroke-width="9"/>
+      <circle r="9" fill="#fff"/>
+      <path d="M-40 4 L-9 2 M9 2 L40 4 M0 9 L0 40" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+      <rect x="-5" y="-50" width="10" height="13" rx="3" fill="var(--acc)"/>
+    </svg>
+    <div class="row">
+      <button id="center" class="small">Zentrieren</button>
+      <button id="sens" class="small">Lenkung: normal</button>
+      <button id="inv" class="small">Richtung umkehren</button>
+    </div>
+    <button id="item">Item · Test-Turbo</button>
+  </div>
+  <button id="gas" class="pedal">Gas</button>
+</div>
+<div id="rotate">Bitte das Handy quer halten</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const room = (new URLSearchParams(location.search).get('room') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+  let cid = store.get('vtkart-cid');
+  if (!cid) { cid = Math.random().toString(36).slice(2, 10); store.set('vtkart-cid', cid); }
+  $('name').value = store.get('vtkart-name') || '';
+  $('roominfo').textContent = room ? `Raum ${room.toUpperCase()}` : 'Kein Raum in der Adresse – bitte den QR-Code am Screen scannen.';
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost') $('err').textContent = 'Achtung: Ohne https:// liefert das Handy keine Sensordaten.';
+
+  // ---------- Zustand ----------
+  const st = { s: 0, g: 0, b: 0, i: 0 };
+  const SENS = [{ n: 'ruhig', a: 45 }, { n: 'normal', a: 32 }, { n: 'scharf', a: 22 }];
+  let sensIdx = +(store.get('vtkart-sens') ?? 1); if (!SENS[sensIdx]) sensIdx = 1;
+  let inv = store.get('vtkart-inv') === '1';
+  let gx = 0, gy = 0, angle = null, base = null, gotMotion = false, peer = null, conn = null, welcomed = false, connGen = 0;
+  const portrait = matchMedia('(orientation: portrait)');
+  let settleUntil = 0;
+  portrait.addEventListener?.('change', () => { base = null; settleUntil = performance.now() + 600; });
+  const setStatus = t => $('status').textContent = t;
+  const wrap = d => ((d + 540) % 360) - 180;
+  $('sens').textContent = `Lenkung: ${SENS[sensIdx].n}`;
+
+  // ---------- Lagesensor: Lenkwinkel aus der Schwerkraft ----------
+  // Drehung um die Display-Achse (wie ein Lenkrad). Funktioniert egal wie weit das Handy nach hinten gekippt ist.
+  function onMotion(e) {
+    const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+    gotMotion = true;
+    gx += (a.x - gx) * 0.35; gy += (a.y - gy) * 0.35;
+    if (Math.hypot(gx, gy) < 3) return;          // Handy liegt fast flach → Winkel unzuverlässig
+    angle = Math.atan2(gx, gy) * 180 / Math.PI;
+    if (portrait.matches || performance.now() < settleUntil) { st.s = 0; return; }
+    if (base === null) base = angle;              // Nullpunkt = Haltung beim ersten Quer-Halten
+    let s = -wrap(angle - base) / SENS[sensIdx].a;
+    s = Math.max(-1, Math.min(1, s)) * (inv ? -1 : 1);
+    if (Math.abs(s) < 0.04) s = 0;
+    st.s = s;
+    $('wheel').style.transform = `rotate(${s * 90}deg)`;
+  }
+
+  // ---------- Buttons ----------
+  function hold(el, key) {
+    const on = e => { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch (x) {} st[key] = 1; el.classList.add('on'); };
+    const off = () => { st[key] = 0; el.classList.remove('on'); };
+    el.addEventListener('pointerdown', on);
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, off));
+  }
+  hold($('gas'), 'g'); hold($('brake'), 'b');
+  $('item').addEventListener('pointerdown', e => { e.preventDefault(); st.i++; $('item').classList.add('on'); navigator.vibrate?.(15); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => $('item').addEventListener(t, () => $('item').classList.remove('on')));
+  $('center').addEventListener('click', () => { base = angle; navigator.vibrate?.(20); });
+  $('sens').addEventListener('click', () => { sensIdx = (sensIdx + 1) % SENS.length; store.set('vtkart-sens', sensIdx); $('sens').textContent = `Lenkung: ${SENS[sensIdx].n}`; });
+  $('inv').addEventListener('click', () => { inv = !inv; store.set('vtkart-inv', inv ? '1' : '0'); });
+  document.addEventListener('contextmenu', e => e.preventDefault());
+
+  // ---------- Start ----------
+  $('go').addEventListener('click', async () => {
+    $('err').textContent = '';
+    const name = $('name').value.trim() || 'Spieler';
+    store.set('vtkart-name', name);
+    try {
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        const r = await DeviceMotionEvent.requestPermission();
+        if (r !== 'granted') { $('err').textContent = 'Sensor-Zugriff wurde abgelehnt. Safari ganz schließen und neu scannen.'; return; }
+      }
+    } catch (e) { $('err').textContent = 'Sensor-Freigabe fehlgeschlagen: ' + e.message; return; }
+    addEventListener('devicemotion', onMotion);
+    try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch (e) {}
+    try { await navigator.wakeLock?.request('screen'); } catch (e) {}
+    document.body.classList.add('playing');
+    $('setup').hidden = true; $('pad').hidden = false;
+    setTimeout(() => { if (!gotMotion) setStatus('Keine Sensordaten – läuft die Seite über https://?'); }, 2000);
+    connect(name);
+  });
+
+  // ---------- Verbindung ----------
+  function connect(name) {
+    if (!window.Peer) { setStatus('PeerJS nicht geladen – Internet prüfen.'); return; }
+    if (!room) { setStatus('Kein Raum – QR-Code neu scannen.'); return; }
+    const gen = ++connGen;
+    if (peer) peer.destroy();
+    welcomed = false; setStatus('Verbinde …');
+    peer = new Peer();
+    peer.on('open', () => {
+      conn = peer.connect('vtkart-' + room, { serialization: 'json' });
+      conn.on('open', () => {
+        setStatus('Verbunden – melde an …');
+        const hello = () => { if (conn && conn.open && !welcomed) { conn.send({ t: 'hello', cid, name }); setTimeout(hello, 800); } };
+        hello();
+      });
+      conn.on('data', d => {
+        if (!d) return;
+        if (d.t === 'welcome') { welcomed = true; document.documentElement.style.setProperty('--acc', d.color); setStatus('Bereit! Item-Button startet das Rennen'); navigator.vibrate?.([30, 40, 30]); }
+        else if (d.t === 'st') setStatus(d.txt);
+        else if (d.t === 'buzz') navigator.vibrate?.(d.ms || 30);
+        else if (d.t === 'full') setStatus('Das Spiel ist voll (max. 4).');
+      });
+      conn.on('close', () => { if (gen !== connGen) return; setStatus('Verbindung getrennt – versuche neu …'); conn = null; setTimeout(() => connect(name), 2000); });
+    });
+    peer.on('error', e => {
+      if (gen !== connGen) return;
+      if (e.type === 'peer-unavailable') setStatus('Spiel nicht gefunden – läuft der Screen? Ggf. QR neu scannen.');
+      else setStatus('Verbindungsproblem: ' + e.type);
+      setTimeout(() => { if (gen === connGen && !welcomed) connect(name); }, 3000);
+    });
+  }
+
+  // ~30 Mal pro Sekunde den kompletten Zustand senden (Verluste sind egal)
+  setInterval(() => {
+    if (conn && conn.open && welcomed) conn.send({ t: 'in', s: Math.round(st.s * 1000) / 1000, g: st.g, b: st.b, i: st.i });
+  }, 33);
+}
+</script>
+</body>
+</html>
