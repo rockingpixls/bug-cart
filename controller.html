@@ -151,10 +151,24 @@ input{font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;border:2p
     if (!room) { setStatus('Kein Raum – QR-Code neu scannen.'); return; }
     const gen = ++connGen;
     if (peer) peer.destroy();
-    welcomed = false; setStatus('Verbinde …');
+    welcomed = false; setStatus('Schritt 1/3: Verbinde mit Server …');
     peer = new Peer();
+    setTimeout(() => { if (gen === connGen && !peer.open) setStatus('Server nicht erreichbar – Inhaltsblocker, VPN oder Privat-Relay aus? Seite neu laden.'); }, 8000);
     peer.on('open', () => {
+      if (gen !== connGen) return;
+      setStatus('Schritt 2/3: Server erreicht – suche Spiel …');
       conn = peer.connect('vtkart-' + room, { serialization: 'json' });
+      setTimeout(() => {
+        const pc = conn && conn.peerConnection;
+        if (pc) pc.addEventListener('iceconnectionstatechange', () => {
+          if (gen !== connGen || welcomed) return;
+          if (pc.iceConnectionState === 'checking') setStatus('Schritt 3/3: Spiel gefunden – baue Direktverbindung auf …');
+          if (pc.iceConnectionState === 'failed') setStatus('Direktverbindung gescheitert (Netz blockiert). Bitte ins WLAN wechseln oder WLAN aus und Mobilfunk an.');
+        });
+      }, 300);
+      setTimeout(() => {
+        if (gen === connGen && !(conn && conn.open)) setStatus('Keine Verbindung zum Spiel nach 12 s. Netz wechseln (WLAN ↔ Mobilfunk) und neu laden.');
+      }, 12000);
       conn.on('open', () => {
         setStatus('Verbunden – melde an …');
         const hello = () => { if (conn && conn.open && !welcomed) { conn.send({ t: 'hello', cid, name }); setTimeout(hello, 800); } };
